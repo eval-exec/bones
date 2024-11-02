@@ -1,0 +1,13 @@
+[package]
+name = "bones"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+thiserror = "1.0.64"
+tree-sitter = "0.24.2"
+tree-sitter-rust = "0.23.0"
+tree-sitter-tags = "0.24.2"
+
+[build-dependencies]
+cc = "1.1.28"
