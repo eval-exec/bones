@@ -1,10 +1,14 @@
 [package]
-name = "bones"
+name = "bones-grep"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-thiserror = "1.0.64"
+clap = { version = "4.5.27", features = ["derive"] }
+colored = "3.0.0"
+env_logger = "0.11.6"
+log = "0.4.25"
+thiserror = "2"
 tree-sitter = "0.24.2"
 tree-sitter-rust = "0.23.0"
 tree-sitter-tags = "0.24.2"
