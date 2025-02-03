@@ -1,6 +1,10 @@
 use colored::{ColoredString, Colorize};
-use log::debug;
-use std::{fmt::Display, path::PathBuf};
+use log::{debug, info};
+use std::{
+    fmt::Display,
+    io::{BufWriter, Stdout, Write},
+    path::PathBuf,
+};
 use tree_sitter::{Language, Parser, Point};
 
 pub struct BonesApp {
@@ -13,6 +17,8 @@ impl BonesApp {
     }
 
     pub fn run(&self) {
+        let num_cpus = num_cpus::get();
+
         self.scoop.iter().for_each(|scoop| {
             if scoop.is_dir() {
                 // read all files recursive under dir
@@ -35,6 +41,27 @@ impl BonesApp {
     }
 
     fn bones_search_dir(&self, dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+        // check is hiddend dir
+        {
+            let cwd = std::env::current_dir().expect("must get current dir");
+            let abs_scoop = {
+                if dir.is_absolute() {
+                    dir.to_owned()
+                } else {
+                    cwd.join(&dir)
+                }
+            };
+            if abs_scoop.file_name().is_some_and(|name| name.eq("target")) {
+                return Ok(());
+            }
+            if match abs_scoop.file_name() {
+                Some(name) => name.to_str().unwrap().starts_with("."),
+                None => false,
+            } {
+                return Ok(());
+            }
+        }
+
         let files = std::fs::read_dir(dir).expect("must read dir");
         files.for_each(|file| {
             let file = file.expect("must read file");
@@ -61,6 +88,7 @@ impl BonesApp {
         let mut bones = Bones {
             source_file,
             bones: Vec::new(),
+            buf: BufWriter::new(std::io::stdout()),
         };
         parser.set_language(&language)?;
         let tree = parser
@@ -69,7 +97,7 @@ impl BonesApp {
         // print to stdout raw fd;
         let root = tree.root_node();
         let mut root_cursor = root.walk();
-        cursor_traversal(&mut root_cursor, &mut bones);
+        bones.cursor_traversal(&mut root_cursor);
         Ok(())
     }
 }
@@ -93,6 +121,7 @@ impl Bone {
 struct Bones {
     source_file: PathBuf,
     bones: Vec<Bone>,
+    buf: BufWriter<Stdout>,
 }
 
 impl Bones {
@@ -105,11 +134,11 @@ impl Bones {
         }
     }
 
-    fn trim(&self, node: tree_sitter::Node) -> Option<Bone> {
+    fn trim(&mut self, node: tree_sitter::Node) -> Option<Bone> {
         self.trim_body(node)
     }
 
-    fn trim_body(&self, node: tree_sitter::Node) -> Option<Bone> {
+    fn trim_body(&mut self, node: tree_sitter::Node) -> Option<Bone> {
         debug!("trim_body");
         let node_body = node.child_by_field_name("body");
         if node_body.is_none() {
@@ -156,6 +185,50 @@ impl Bones {
             }
         }
     }
+
+    fn cursor_traversal(&mut self, cursor: &mut tree_sitter::TreeCursor) {
+        loop {
+            let node = cursor.node();
+            let pushed = self.analyze_node(node);
+
+            let mut cursor_child = cursor.clone();
+            if cursor_child.goto_first_child() {
+                self.cursor_traversal(&mut cursor_child);
+            }
+            if pushed {
+                self.bones.pop();
+            }
+            if !cursor.goto_next_sibling() {
+                return;
+            }
+        }
+    }
+
+    fn analyze_node(&mut self, node: tree_sitter::Node) -> bool {
+        if node.is_named() {
+            if !node.grammar_name().ends_with("_item") {
+                return false;
+            }
+            let mut pushed = false;
+            if node.grammar_name().ends_with("_item") {
+                if let Some(bone) = self.trim(node) {
+                    self.bones.push(bone);
+                    pushed = true;
+                }
+            }
+            if ["function_item", "impl_item"].contains(&node.grammar_name()) {
+                let f = format!("{}\n", self);
+                self.buf.write(f.as_bytes()).expect("must write to stdout");
+            }
+            if pushed {
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    }
 }
 
 impl Display for Bones {
@@ -184,63 +257,5 @@ impl Display for Bones {
 
         f.write_str(&s)?;
         Ok(())
-    }
-}
-
-fn analyze_node(node: tree_sitter::Node, bones: &mut Bones) -> bool {
-    if node.is_named() {
-        if !node.grammar_name().ends_with("_item") {
-            return false;
-        }
-        let mut pushed = false;
-        if node.grammar_name().ends_with("_item") {
-            if let Some(bone) = bones.trim(node) {
-                bones.bones.push(bone);
-                pushed = true;
-            }
-        }
-        if ["function_item", "impl_item"].contains(&node.grammar_name()) {
-            println!("{}", bones);
-        }
-        // match node.grammar_name() {
-        //     "function_item" => {
-        //         // let bone = extract_function_bone(node);
-        //         let bone = trim_body(node);
-        //         bones.0.push(bone);
-        //         pushed = true;
-        //         println!("{}", bones);
-        //     }
-        //     "impl_item" => {
-        //         let bone = trim_body(node);
-        //         bones.0.push(bone);
-        //         pushed = true;
-        //     }
-        //     _ => {}
-        // }
-        if pushed {
-            true
-        } else {
-            false
-        }
-    } else {
-        false
-    }
-}
-
-fn cursor_traversal(cursor: &mut tree_sitter::TreeCursor, bones: &mut Bones) {
-    loop {
-        let node = cursor.node();
-        let pushed = analyze_node(node, bones);
-
-        let mut cursor_child = cursor.clone();
-        if cursor_child.goto_first_child() {
-            cursor_traversal(&mut cursor_child, bones);
-        }
-        if pushed {
-            bones.bones.pop();
-        }
-        if !cursor.goto_next_sibling() {
-            return;
-        }
     }
 }
