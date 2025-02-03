@@ -1,42 +1,92 @@
 use colored::{ColoredString, Colorize};
-use log::{debug, info};
+use crossbeam_channel::{select, select_biased};
+use crossbeam_channel::{Receiver, Sender};
+use log::{debug, error};
 use std::{
     fmt::Display,
     io::{BufWriter, Stdout, Write},
     path::PathBuf,
+    thread::JoinHandle,
 };
 use tree_sitter::{Language, Parser, Point};
 
+#[derive(Clone)]
 pub struct BonesApp {
     scoop: Vec<PathBuf>,
+    sender: Sender<BonesTask>,
+    receiver: Receiver<BonesTask>,
 }
 
 impl BonesApp {
     pub fn new(scoop: Vec<PathBuf>) -> Self {
-        Self { scoop }
+        let (sender, receiver) = crossbeam_channel::unbounded::<BonesTask>();
+        Self {
+            scoop,
+            sender,
+            receiver,
+        }
     }
 
-    pub fn run(&self) {
+    fn start_bones_tasks_process(&self, stop_rx: Receiver<()>) -> Vec<JoinHandle<()>> {
         let num_cpus = num_cpus::get();
+        let handles: Vec<JoinHandle<()>> = (0..num_cpus)
+            .map(|_| {
+                let receiver = self.receiver.clone();
+                let stop_rx = stop_rx.clone();
+                std::thread::spawn(move || loop {
+                    let x = select!(
+                        recv(receiver) -> task => {
+                            if let Ok(task) = task {
+                                task.run();
+                            }else{
+                                error!("must get task");
+                            }
+                        },
+                        recv(stop_rx) -> _ => {
+                            return;
+                        }
+                    );
+                })
+            })
+            .collect();
+        handles
+    }
 
-        self.scoop.iter().for_each(|scoop| {
-            if scoop.is_dir() {
-                // read all files recursive under dir
-                let files = std::fs::read_dir(scoop).expect("must read dir");
-                files.for_each(|file| {
-                    let file = file.expect("must read file");
-                    if file.path().is_dir() {
-                        self.bones_search_dir(file.path().to_owned())
-                            .expect("must search bones");
+    fn collect_bones_tasks(self, stop_tx: Sender<()>) -> JoinHandle<()> {
+        std::thread::spawn({
+            let stop_tx = stop_tx.clone();
+            move || {
+                self.scoop.iter().for_each(|scoop| {
+                    if scoop.is_dir() {
+                        // read all files recursive under dir
+                        let files = std::fs::read_dir(scoop).expect("must read dir");
+                        files.for_each(|file| {
+                            let file = file.expect("must read file");
+                            if file.path().is_dir() {
+                                self.bones_search_dir(file.path().to_owned())
+                                    .expect("must search bones");
+                            } else {
+                                self.bones_search(file.path().to_owned())
+                                    .expect("must search bones");
+                            }
+                        });
                     } else {
-                        self.bones_search(file.path().to_owned())
+                        self.bones_search(scoop.to_owned())
                             .expect("must search bones");
                     }
                 });
-            } else {
-                self.bones_search(scoop.to_owned())
-                    .expect("must search bones");
+                stop_tx.send(());
             }
+        })
+    }
+
+    pub fn run(&self) {
+        let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(1);
+        let handle = self.clone().collect_bones_tasks(stop_tx);
+        let mut handles = self.start_bones_tasks_process(stop_rx);
+        handles.push(handle);
+        handles.into_iter().for_each(|handle| {
+            handle.join().expect("must join handle");
         });
     }
 
@@ -82,39 +132,25 @@ impl BonesApp {
         if !source_file.display().to_string().ends_with("rs") {
             return Ok(());
         }
-        let mut parser = Parser::new();
-        let language_fn = tree_sitter_rust::LANGUAGE;
-        let language = Language::new(language_fn);
-        let mut bones = Bones {
-            source_file,
-            bones: Vec::new(),
-            buf: BufWriter::new(std::io::stdout()),
-        };
-        parser.set_language(&language)?;
-        let tree = parser
-            .parse(bones.code_text(), None)
-            .expect("must get tree");
-        // print to stdout raw fd;
-        let root = tree.root_node();
-        let mut root_cursor = root.walk();
-        bones.cursor_traversal(&mut root_cursor);
+        let bones_task = BonesTask { source_file };
+        self.sender.send(bones_task).expect("must send bones_task");
+        // bones_task.run();
         Ok(())
     }
 }
 
-struct Bone {
-    name: String,
-    grammar_name: String,
-    position: Point,
+struct BonesTask {
+    source_file: PathBuf,
 }
 
-impl Bone {
-    fn grammar_icon(&self) -> ColoredString {
-        match self.grammar_name.as_str() {
-            "function_item" => nerd_font_symbols::md::MD_FUNCTION.green(),
-            "impl_item" => nerd_font_symbols::cod::COD_SYMBOL_CLASS.blue(),
-            _ => "".normal(),
-        }
+impl BonesTask {
+    fn run(&self) {
+        let mut bones = Bones {
+            source_file: self.source_file.clone(),
+            bones: Vec::new(),
+            buf: BufWriter::new(std::io::stdout()),
+        };
+        bones.run();
     }
 }
 
@@ -125,6 +161,17 @@ struct Bones {
 }
 
 impl Bones {
+    fn run(&mut self) {
+        let mut parser = Parser::new();
+        let language_fn = tree_sitter_rust::LANGUAGE;
+        let language = Language::new(language_fn);
+        parser.set_language(&language).unwrap();
+        let tree = parser.parse(self.code_text(), None).expect("must get tree");
+        // print to stdout raw fd;
+        let root = tree.root_node();
+        let mut root_cursor = root.walk();
+        self.cursor_traversal(&mut root_cursor);
+    }
     fn code_text(&self) -> String {
         match std::fs::read_to_string(self.source_file.clone()) {
             Ok(content) => content,
@@ -257,5 +304,21 @@ impl Display for Bones {
 
         f.write_str(&s)?;
         Ok(())
+    }
+}
+
+struct Bone {
+    name: String,
+    grammar_name: String,
+    position: Point,
+}
+
+impl Bone {
+    fn grammar_icon(&self) -> ColoredString {
+        match self.grammar_name.as_str() {
+            "function_item" => nerd_font_symbols::md::MD_FUNCTION.green(),
+            "impl_item" => nerd_font_symbols::cod::COD_SYMBOL_CLASS.blue(),
+            _ => "".normal(),
+        }
     }
 }

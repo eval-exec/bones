@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 clap = { version = "4.5.27", features = ["derive"] }
 colored = "3.0.0"
+crossbeam-channel = "0.5.14"
 env_logger = "0.11.6"
 log = "0.4.25"
 nerd-font-symbols = "0.2.0"

@@ -1,3 +1,4 @@
+#![feature(mpmc_channel)]
 mod bones_app;
 
 fn main() {
