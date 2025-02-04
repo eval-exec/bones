@@ -1,7 +1,8 @@
 use colored::{ColoredString, Colorize};
-use crossbeam_channel::{select, select_biased};
+use crossbeam_channel::select;
 use crossbeam_channel::{Receiver, Sender};
 use log::{debug, error};
+use std::path::Path;
 use std::{
     fmt::Display,
     io::{BufWriter, Stdout, Write},
@@ -19,7 +20,7 @@ pub struct BonesApp {
 
 impl BonesApp {
     pub fn new(scoop: Vec<PathBuf>) -> Self {
-        let (sender, receiver) = crossbeam_channel::unbounded::<BonesTask>();
+        let (sender, receiver) = crossbeam_channel::bounded::<BonesTask>(0);
         Self {
             scoop,
             sender,
@@ -34,7 +35,7 @@ impl BonesApp {
                 let receiver = self.receiver.clone();
                 let stop_rx = stop_rx.clone();
                 std::thread::spawn(move || loop {
-                    let x = select!(
+                    select!(
                         recv(receiver) -> task => {
                             if let Ok(task) = task {
                                 task.run();
@@ -75,13 +76,13 @@ impl BonesApp {
                             .expect("must search bones");
                     }
                 });
-                stop_tx.send(());
+                let _ = stop_tx.send(());
             }
         })
     }
 
     pub fn run(&self) {
-        let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(1);
+        let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(0);
         let handle = self.clone().collect_bones_tasks(stop_tx);
         let mut handles = self.start_bones_tasks_process(stop_rx);
         handles.push(handle);
@@ -129,12 +130,8 @@ impl BonesApp {
     fn bones_search(&self, source_file: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         // check source_file is plain text
 
-        if !source_file.display().to_string().ends_with("rs") {
-            return Ok(());
-        }
         let bones_task = BonesTask { source_file };
         self.sender.send(bones_task).expect("must send bones_task");
-        // bones_task.run();
         Ok(())
     }
 }
@@ -145,8 +142,19 @@ struct BonesTask {
 
 impl BonesTask {
     fn run(&self) {
+        let code_text = {
+            match std::fs::read_to_string(self.source_file.clone()) {
+                Ok(content) => content,
+                Err(err) => {
+                    return;
+                }
+            }
+        };
+        debug!("processing source_file: {}", self.source_file.display());
+
         let mut bones = Bones {
             source_file: self.source_file.clone(),
+            code_text,
             bones: Vec::new(),
             buf: BufWriter::new(std::io::stdout()),
         };
@@ -156,6 +164,7 @@ impl BonesTask {
 
 struct Bones {
     source_file: PathBuf,
+    code_text: String,
     bones: Vec<Bone>,
     buf: BufWriter<Stdout>,
 }
@@ -163,22 +172,16 @@ struct Bones {
 impl Bones {
     fn run(&mut self) {
         let mut parser = Parser::new();
-        let language_fn = tree_sitter_rust::LANGUAGE;
-        let language = Language::new(language_fn);
-        parser.set_language(&language).unwrap();
-        let tree = parser.parse(self.code_text(), None).expect("must get tree");
-        // print to stdout raw fd;
-        let root = tree.root_node();
-        let mut root_cursor = root.walk();
-        self.cursor_traversal(&mut root_cursor);
-    }
-    fn code_text(&self) -> String {
-        match std::fs::read_to_string(self.source_file.clone()) {
-            Ok(content) => content,
-            Err(err) => {
-                panic!("must read {} file: {}", self.source_file.display(), err)
-            }
+        if let Some(language) = get_language(self.source_file.as_path()) {
+            parser.set_language(&language).unwrap();
+            let tree = parser.parse(self.code_text(), None).expect("must get tree");
+            let root = tree.root_node();
+            let mut root_cursor = root.walk();
+            self.cursor_traversal(&mut root_cursor);
         }
+    }
+    fn code_text(&self) -> &[u8] {
+        self.code_text.as_bytes()
     }
 
     fn trim(&mut self, node: tree_sitter::Node) -> Option<Bone> {
@@ -199,19 +202,20 @@ impl Bones {
                     debug!(
                         "child: {}: {}",
                         c.grammar_name(),
-                        c.utf8_text(self.code_text().as_bytes()).unwrap()
+                        c.utf8_text(self.code_text()).unwrap()
                     );
                 });
-                let fn_bone =
-                    self.code_text()[node.start_byte()..node_body.range().start_byte].to_string();
+                let fn_bone = unsafe {
+                    std::str::from_utf8_unchecked(
+                        &self.code_text()[node.start_byte()..node_body.range().start_byte],
+                    )
+                };
                 let identifier_node = node.child_by_field_name("name");
                 let position = match identifier_node {
                     Some(identifier_node) => {
                         debug!(
                             "have identifier_nodename: {}, {},{}",
-                            identifier_node
-                                .utf8_text(self.code_text().as_bytes())
-                                .unwrap(),
+                            identifier_node.utf8_text(self.code_text()).unwrap(),
                             identifier_node.start_position(),
                             identifier_node.end_position()
                         );
@@ -221,7 +225,7 @@ impl Bones {
                 };
                 debug!("fn_bone: {}", fn_bone);
                 let bone = Bone {
-                    name: fn_bone,
+                    name: fn_bone.to_string(),
                     grammar_name: node.grammar_name().to_string(),
                     position,
                 };
@@ -276,6 +280,66 @@ impl Bones {
             false
         }
     }
+}
+
+/*
+
+tree-sitter-bash = "0.23.3"
+tree-sitter-c = "0.23.4"
+tree-sitter-c-sharp = "0.23.1"
+tree-sitter-commonlisp = "0.3.3"
+tree-sitter-cpp = "0.23.4"
+tree-sitter-css = "0.23.2"
+tree-sitter-dart = "0.0.4"
+tree-sitter-elixir = "0.3.3"
+tree-sitter-go = "0.23.4"
+tree-sitter-html = "0.23.2"
+tree-sitter-java = "0.23.5"
+tree-sitter-javascript = "0.23.1"
+tree-sitter-lua = "0.2.0"
+tree-sitter-markdown = "0.7.1"
+tree-sitter-ocaml = "0.24.0"
+tree-sitter-php = "0.23.11"
+tree-sitter-python = "0.23.6"
+tree-sitter-ruby = "0.23.1"
+tree-sitter-rust = "0.23.0"
+tree-sitter-scala = "0.23.4"
+tree-sitter-swift = "0.7.0"
+tree-sitter-tags = "0.24.2"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-yuck = "0.0.2"
+tree-sitter-zig = "1.1.2"
+*/
+fn get_language(file: &Path) -> Option<Language> {
+    let ext = file.extension()?.to_os_string().into_string().ok()?;
+    let ext = ext.as_str();
+    let language_fn = match ext {
+        "rs" => tree_sitter_rust::LANGUAGE,
+        "go" => tree_sitter_go::LANGUAGE,
+        "c" => tree_sitter_c::LANGUAGE,
+        "cpp" | "c++" | "cxx" | "h" | "hpp" | "cc" | "hh" => tree_sitter_cpp::LANGUAGE,
+        "csharp" | "cs" => tree_sitter_c_sharp::LANGUAGE,
+        "java" => tree_sitter_java::LANGUAGE,
+        "js" => tree_sitter_javascript::LANGUAGE,
+        "ts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        "tsx" => tree_sitter_typescript::LANGUAGE_TSX,
+        "html" => tree_sitter_html::LANGUAGE,
+        "css" => tree_sitter_css::LANGUAGE,
+        "php" => tree_sitter_php::LANGUAGE_PHP,
+        "py" => tree_sitter_python::LANGUAGE,
+        "rb" => tree_sitter_ruby::LANGUAGE,
+        "lua" => tree_sitter_lua::LANGUAGE,
+        "scala" => tree_sitter_scala::LANGUAGE,
+        "swift" => tree_sitter_swift::LANGUAGE,
+        "zig" => tree_sitter_zig::LANGUAGE,
+        "ocaml" | "ml" | "mli" => tree_sitter_ocaml::LANGUAGE_OCAML,
+        "bash" | "sh" => tree_sitter_bash::LANGUAGE,
+        _ => {
+            return None;
+        }
+    };
+    let language = Language::new(language_fn);
+    Some(language)
 }
 
 impl Display for Bones {
