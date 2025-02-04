@@ -1,4 +1,4 @@
-use colored::{ColoredString, Colorize};
+use colored::Colorize;
 use crossbeam_channel::select;
 use crossbeam_channel::{Receiver, Sender};
 use log::{debug, error};
@@ -11,18 +11,20 @@ use std::{
 };
 use tree_sitter::{Language, Parser, Point};
 
+use super::Cli;
+
 #[derive(Clone)]
 pub struct BonesApp {
-    scoop: Vec<PathBuf>,
+    cli: Cli,
     sender: Sender<BonesTask>,
     receiver: Receiver<BonesTask>,
 }
 
 impl BonesApp {
-    pub fn new(scoop: Vec<PathBuf>) -> Self {
+    pub fn new(cli: Cli) -> Self {
         let (sender, receiver) = crossbeam_channel::bounded::<BonesTask>(0);
         Self {
-            scoop,
+            cli,
             sender,
             receiver,
         }
@@ -57,7 +59,7 @@ impl BonesApp {
         std::thread::spawn({
             let stop_tx = stop_tx.clone();
             move || {
-                self.scoop.iter().for_each(|scoop| {
+                self.cli.scoop.iter().for_each(|scoop| {
                     if scoop.is_dir() {
                         // read all files recursive under dir
                         let files = std::fs::read_dir(scoop).expect("must read dir");
@@ -145,7 +147,7 @@ impl BonesTask {
         let code_text = {
             match std::fs::read_to_string(self.source_file.clone()) {
                 Ok(content) => content,
-                Err(err) => {
+                Err(_err) => {
                     return;
                 }
             }
@@ -238,6 +240,13 @@ impl Bones {
     }
 
     fn cursor_traversal(&mut self, cursor: &mut tree_sitter::TreeCursor) {
+        if cursor.depth() > 1024 {
+            error!(
+                "file: {} depth is too deep, maybe infinite loop",
+                self.source_file.display()
+            );
+            return;
+        }
         loop {
             let node = cursor.node();
             let pushed = self.analyze_node(node);
@@ -254,6 +263,7 @@ impl Bones {
             }
         }
     }
+    // (eldoc-minibuffer-message "hello world")
 
     fn analyze_node(&mut self, node: tree_sitter::Node) -> bool {
         if node.is_named() {
@@ -267,7 +277,15 @@ impl Bones {
                     pushed = true;
                 }
             }
-            if ["function_item", "impl_item"].contains(&node.grammar_name()) {
+            if [
+                "function_item",
+                // "impl_item",
+                "static_item",
+                "struct_item",
+                "trait_item",
+            ]
+            .contains(&node.grammar_name())
+            {
                 let f = format!("{}\n", self);
                 self.buf.write(f.as_bytes()).expect("must write to stdout");
             }
@@ -347,21 +365,21 @@ impl Display for Bones {
         let s = self
             .bones
             .iter()
-            .map(|s| format!("[{}]{}", s.grammar_icon(), s.name.to_owned()))
+            .map(|s| format!("{}{}", s.grammar_icon(), s.name.to_owned()))
             .collect::<Vec<String>>()
             .join(&format!(
                 "{} ",
-                nerd_font_symbols::cod::COD_ARROW_CIRCLE_RIGHT
+                nerd_font_symbols::cod::COD_ARROW_CIRCLE_RIGHT.purple()
             ))
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
         if let Some(last) = self.bones.last() {
             let s = format!(
-                "{}:{}:{}:",
-                self.source_file.display(),
-                last.position.row.to_string().green(),
-                last.position.column.to_string().yellow(),
+                "{}:{}:{}: ",
+                self.source_file.display().to_string().cyan(),
+                last.position.row.to_string().bright_green(),
+                last.position.column.to_string().bright_blue(),
             );
             f.write_str(&s)?;
         };
@@ -378,11 +396,24 @@ struct Bone {
 }
 
 impl Bone {
-    fn grammar_icon(&self) -> ColoredString {
+    fn grammar_icon(&self) -> String {
         match self.grammar_name.as_str() {
-            "function_item" => nerd_font_symbols::md::MD_FUNCTION.green(),
-            "impl_item" => nerd_font_symbols::cod::COD_SYMBOL_CLASS.blue(),
-            _ => "".normal(),
+            "function_item" => format!("{} ", nerd_font_symbols::md::MD_FUNCTION_VARIANT).red(),
+            "impl_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CLASS).green(),
+            "struct_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_STRUCTURE).yellow(),
+            _ => format!("{}", nerd_font_symbols::cod::COD_SYMBOL_MISC).normal(),
         }
+        .to_string()
+    }
+}
+
+fn is_hidden_dir(dir: &Path) -> bool {
+    if dir.file_name().is_some_and(|name| name.eq("target")) {
+        return true;
+    }
+
+    match dir.file_name() {
+        Some(name) => name.to_str().unwrap().starts_with("."),
+        None => false,
     }
 }
