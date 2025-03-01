@@ -158,7 +158,7 @@ impl BonesTask {
             source_file: self.source_file.clone(),
             code_text,
             bones: Vec::new(),
-            buf: BufWriter::new(std::io::stdout()),
+            lines: BonesLines::new(),
         };
         bones.run();
     }
@@ -168,7 +168,66 @@ struct Bones {
     source_file: PathBuf,
     code_text: String,
     bones: Vec<Bone>,
+    lines: BonesLines,
+}
+
+impl Bones {
+    fn print(&mut self) {
+        let max_row_col_width = self
+            .lines
+            .lines
+            .iter()
+            .map(|line| {
+                line.location.row.to_string().len() + line.location.column.to_string().len()
+            })
+            .max()
+            .unwrap_or(0);
+
+        for line in &self.lines.lines {
+            let line_row_len =
+                line.location.row.to_string().len() + line.location.column.to_string().len();
+            self.lines
+                .buf
+                .write_all(
+                    format!(
+                        "{}:{}",
+                        self.source_file.display().to_string().cyan(),
+                        format!(
+                            "{}:{}:{}",
+                            line.location.row.to_string().bright_green(),
+                            line.location.column.to_string().bright_blue(),
+                            " ".repeat(max_row_col_width - line_row_len)
+                        )
+                    )
+                    .as_bytes(),
+                )
+                .expect("must write line");
+            self.lines
+                .buf
+                .write_all(line.line.as_bytes())
+                .expect("must write line");
+            self.lines.buf.write("\n".as_bytes()).unwrap();
+        }
+    }
+}
+
+struct BoneLine {
+    location: Point,
+    line: String,
+}
+
+struct BonesLines {
     buf: BufWriter<Stdout>,
+    lines: Vec<BoneLine>,
+}
+
+impl BonesLines {
+    fn new() -> Self {
+        Self {
+            buf: BufWriter::new(std::io::stdout()),
+            lines: Vec::new(),
+        }
+    }
 }
 
 impl Bones {
@@ -180,6 +239,7 @@ impl Bones {
             let root = tree.root_node();
             let mut root_cursor = root.walk();
             self.cursor_traversal(&mut root_cursor);
+            self.print();
         }
     }
     fn code_text(&self) -> &[u8] {
@@ -286,8 +346,7 @@ impl Bones {
             ]
             .contains(&node.grammar_name())
             {
-                let f = format!("{}\n", self);
-                self.buf.write(f.as_bytes()).expect("must write to stdout");
+                self.bones_line().map(|line| self.lines.lines.push(line));
             }
             if pushed {
                 true
@@ -360,6 +419,27 @@ fn get_language(file: &Path) -> Option<Language> {
     Some(language)
 }
 
+impl Bones {
+    fn bones_line(&self) -> Option<BoneLine> {
+        let s = self
+            .bones
+            .iter()
+            .map(|s| format!("{}{}", s.grammar_icon(), s.name.to_owned()))
+            .collect::<Vec<String>>()
+            .join(&format!(
+                "{} ",
+                nerd_font_symbols::cod::COD_ARROW_CIRCLE_RIGHT.purple()
+            ))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        self.bones.last().map(|last| BoneLine {
+            location: last.position,
+            line: s,
+        })
+    }
+}
+
 impl Display for Bones {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = self
@@ -376,7 +456,7 @@ impl Display for Bones {
             .join(" ");
         if let Some(last) = self.bones.last() {
             let s = format!(
-                "{}:{}:{}: ",
+                "{}:{:>4}:{:<3}: ",
                 self.source_file.display().to_string().cyan(),
                 last.position.row.to_string().bright_green(),
                 last.position.column.to_string().bright_blue(),
