@@ -186,6 +186,14 @@ impl Bones {
         for line in &self.lines.lines {
             let line_row_len =
                 line.location.row.to_string().len() + line.location.column.to_string().len();
+            let source_file_len = self.source_file.display().to_string().len();
+            let white_len = {
+                if source_file_len + line_row_len > 50 {
+                    0
+                } else {
+                    50 - (source_file_len + line_row_len)
+                }
+            };
             self.lines
                 .buf
                 .write_all(
@@ -194,9 +202,9 @@ impl Bones {
                         self.source_file.display().to_string().cyan(),
                         format!(
                             "{}:{}:{}",
-                            line.location.row.to_string().bright_green(),
-                            line.location.column.to_string().bright_blue(),
-                            " ".repeat(max_row_col_width - line_row_len)
+                            line.location.row.to_string().custom_color((120, 120, 120)),
+                            line.location.column.to_string().custom_color((90, 90, 90)),
+                            " ".repeat(white_len)
                         )
                     )
                     .as_bytes(),
@@ -481,7 +489,8 @@ impl Bone {
             "function_item" => format!("{} ", nerd_font_symbols::md::MD_FUNCTION_VARIANT).red(),
             "impl_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CLASS).green(),
             "struct_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_STRUCTURE).yellow(),
-            _ => format!("{}", nerd_font_symbols::cod::COD_SYMBOL_MISC).normal(),
+            "trait_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_INTERFACE).blue(),
+            _ => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_MISC).normal(),
         }
         .to_string()
     }
