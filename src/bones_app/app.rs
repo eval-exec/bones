@@ -1,7 +1,7 @@
 use colored::Colorize;
 use crossbeam_channel::select;
 use crossbeam_channel::{Receiver, Sender};
-use log::{debug, error};
+use log::{debug, error, info};
 use std::path::Path;
 use std::{
     fmt::Display,
@@ -161,6 +161,7 @@ impl BonesTask {
             lines: BonesLines::new(),
         };
         bones.run();
+        debug!("processed source_file: {}", self.source_file.display());
     }
 }
 
@@ -245,24 +246,30 @@ impl Bones {
             parser.set_language(&language).unwrap();
             let tree = parser.parse(self.code_text(), None).expect("must get tree");
             let root = tree.root_node();
+            // info!("root node: {}", root);
             let mut root_cursor = root.walk();
-            self.cursor_traversal(&mut root_cursor);
+            self.cursor_traversal(&mut root_cursor, root);
             self.print();
+        } else {
+            info!("language: {} not known", self.source_file.display());
         }
     }
     fn code_text(&self) -> &[u8] {
         self.code_text.as_bytes()
     }
 
-    fn trim(&mut self, node: tree_sitter::Node) -> Option<Bone> {
-        self.trim_body(node)
-    }
-
-    fn trim_body(&mut self, node: tree_sitter::Node) -> Option<Bone> {
-        debug!("trim_body");
+    fn trim(&mut self, node: tree_sitter::Node, parent_node: tree_sitter::Node) -> Option<Bone> {
         let node_body = node.child_by_field_name("body");
         if node_body.is_none() {
-            return None;
+            if node.kind().eq("const_item") || node.kind().eq("static_item") {
+            } else {
+                debug!(
+                    "trim: no body, node:{:?}, parent_node: {:?}",
+                    node,
+                    parent_node.kind()
+                );
+                return None;
+            }
         }
         match node_body {
             Some(node_body) => {
@@ -275,39 +282,53 @@ impl Bones {
                         c.utf8_text(self.code_text()).unwrap()
                     );
                 });
-                let fn_bone = unsafe {
-                    std::str::from_utf8_unchecked(
-                        &self.code_text()[node.start_byte()..node_body.range().start_byte],
-                    )
-                };
-                let identifier_node = node.child_by_field_name("name");
-                let position = match identifier_node {
-                    Some(identifier_node) => {
-                        debug!(
-                            "have identifier_nodename: {}, {},{}",
-                            identifier_node.utf8_text(self.code_text()).unwrap(),
-                            identifier_node.start_position(),
-                            identifier_node.end_position()
-                        );
-                        identifier_node.start_position()
-                    }
-                    None => node.start_position(),
-                };
-                debug!("fn_bone: {}", fn_bone);
-                let bone = Bone {
-                    name: fn_bone.to_string(),
-                    grammar_name: node.grammar_name().to_string(),
-                    position,
-                };
-                Some(bone)
+                let bone_start = node.start_byte();
+                let bone_end = node_body.range().start_byte;
+
+                self.fun_name(node, bone_start, bone_end)
             }
             None => {
-                return None;
+                info!("trim: no body: {}", node);
+                self.fun_name(node, node.start_byte(), node.end_byte())
             }
         }
     }
 
-    fn cursor_traversal(&mut self, cursor: &mut tree_sitter::TreeCursor) {
+    fn fun_name(
+        &mut self,
+        node: tree_sitter::Node<'_>,
+        bone_start: usize,
+        bone_end: usize,
+    ) -> Option<Bone> {
+        let fn_bone =
+            unsafe { std::str::from_utf8_unchecked(&self.code_text()[bone_start..bone_end]) };
+        let identifier_node = node.child_by_field_name("name");
+        let position = match identifier_node {
+            Some(identifier_node) => {
+                debug!(
+                    "have identifier_nodename: {}, {},{}",
+                    identifier_node.utf8_text(self.code_text()).unwrap(),
+                    identifier_node.start_position(),
+                    identifier_node.end_position()
+                );
+                identifier_node.start_position()
+            }
+            None => node.start_position(),
+        };
+        debug!("fn_bone: {}", fn_bone);
+        let bone = Bone {
+            name: fn_bone.to_string(),
+            grammar_name: node.grammar_name().to_string(),
+            position,
+        };
+        Some(bone)
+    }
+
+    fn cursor_traversal(
+        &mut self,
+        cursor: &mut tree_sitter::TreeCursor,
+        parent_node: tree_sitter::Node,
+    ) {
         if cursor.depth() > 1024 {
             error!(
                 "file: {} depth is too deep, maybe infinite loop",
@@ -317,11 +338,11 @@ impl Bones {
         }
         loop {
             let node = cursor.node();
-            let pushed = self.analyze_node(node);
+            let pushed = self.analyze_node(node, parent_node);
 
             let mut cursor_child = cursor.clone();
             if cursor_child.goto_first_child() {
-                self.cursor_traversal(&mut cursor_child);
+                self.cursor_traversal(&mut cursor_child, node);
             }
             if pushed {
                 self.bones.pop();
@@ -333,21 +354,29 @@ impl Bones {
     }
     // (eldoc-minibuffer-message "hello world")
 
-    fn analyze_node(&mut self, node: tree_sitter::Node) -> bool {
+    fn analyze_node(&mut self, node: tree_sitter::Node, parent_node: tree_sitter::Node) -> bool {
         if node.is_named() {
-            if !node.grammar_name().ends_with("_item") {
+            let need = node.grammar_name().ends_with("_item")
+                || node.grammar_name().ends_with("declaration")
+                || node.grammar_name().ends_with("_definition");
+            if !need {
                 return false;
             }
             let mut pushed = false;
-            if node.grammar_name().ends_with("_item") {
-                if let Some(bone) = self.trim(node) {
+            if need {
+                if let Some(bone) = self.trim(node, parent_node) {
                     self.bones.push(bone);
                     pushed = true;
                 }
             }
             if [
+                //cxx
+                "function_definition",
+                // "declaration",
+                // rust
                 "function_item",
                 // "impl_item",
+                "const_item",
                 "static_item",
                 "struct_item",
                 "trait_item",
@@ -355,6 +384,8 @@ impl Bones {
             .contains(&node.grammar_name())
             {
                 self.bones_line().map(|line| self.lines.lines.push(line));
+            } else {
+                info!("gramar_name ignore: {}", node.grammar_name());
             }
             if pushed {
                 true
@@ -486,11 +517,19 @@ struct Bone {
 impl Bone {
     fn grammar_icon(&self) -> String {
         match self.grammar_name.as_str() {
-            "function_item" => format!("{} ", nerd_font_symbols::md::MD_FUNCTION_VARIANT).red(),
+            "function_item" | "function_definition" => {
+                format!("{} ", nerd_font_symbols::md::MD_FUNCTION_VARIANT).red()
+            }
             "impl_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CLASS).green(),
             "struct_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_STRUCTURE).yellow(),
             "trait_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_INTERFACE).blue(),
-            _ => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_MISC).normal(),
+            "mod_item" => format!("{} ", nerd_font_symbols::md::MD_CODE_BRACES_BOX).yellow(),
+            "static_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CONSTANT).cyan(),
+            "const_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CONSTANT).cyan(),
+            _ => {
+                info!("unknown grammar_name: {}", self.grammar_name);
+                format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_MISC).normal()
+            }
         }
         .to_string()
     }
