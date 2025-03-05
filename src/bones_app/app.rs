@@ -179,14 +179,14 @@ impl Bones {
             .lines
             .iter()
             .map(|line| {
-                line.location.row.to_string().len() + line.location.column.to_string().len()
+                (line.location.row + 1).to_string().len() + line.location.column.to_string().len()
             })
             .max()
             .unwrap_or(0);
 
         for line in &self.lines.lines {
             let line_row_len =
-                line.location.row.to_string().len() + line.location.column.to_string().len();
+                (line.location.row + 1).to_string().len() + line.location.column.to_string().len();
             let source_file_len = self.source_file.display().to_string().len();
             let white_len = {
                 if source_file_len + line_row_len > 50 {
@@ -203,7 +203,9 @@ impl Bones {
                         self.source_file.display().to_string().cyan(),
                         format!(
                             "{}:{}:{}",
-                            line.location.row.to_string().custom_color((120, 120, 120)),
+                            (line.location.row + 1)
+                                .to_string()
+                                .custom_color((120, 120, 120)),
                             line.location.column.to_string().custom_color((90, 90, 90)),
                             " ".repeat(white_len)
                         )
@@ -261,11 +263,15 @@ impl Bones {
     fn trim(&mut self, node: tree_sitter::Node, parent_node: tree_sitter::Node) -> Option<Bone> {
         let node_body = node.child_by_field_name("body");
         if node_body.is_none() {
-            if node.kind().eq("const_item") || node.kind().eq("static_item") {
+            if node.kind().eq("const_item")
+                || node.kind().eq("static_item")
+                || node.kind().eq("function_declarator")
+                || node.kind().eq("field_declarator")
+            {
             } else {
                 debug!(
-                    "trim: no body, node:{:?}, parent_node: {:?}",
-                    node,
+                    "trim: no body, node:{}, parent_node: {:?}",
+                    node.utf8_text(self.code_text()).unwrap(),
                     parent_node.kind()
                 );
                 return None;
@@ -288,7 +294,10 @@ impl Bones {
                 self.fun_name(node, bone_start, bone_end)
             }
             None => {
-                info!("trim: no body: {}", node);
+                info!(
+                    "trim node_body: no body: {}",
+                    node.utf8_text(self.code_text()).unwrap()
+                );
                 self.fun_name(node, node.start_byte(), node.end_byte())
             }
         }
@@ -358,6 +367,8 @@ impl Bones {
         if node.is_named() {
             let need = node.grammar_name().ends_with("_item")
                 || node.grammar_name().ends_with("declaration")
+                || node.grammar_name().ends_with("_declarator")
+                || node.grammar_name().ends_with("class_specifier")
                 || node.grammar_name().ends_with("_definition");
             if !need {
                 return false;
@@ -372,6 +383,10 @@ impl Bones {
             if [
                 //cxx
                 "function_definition",
+                "function_declarator",
+                "field_declarator",
+                // "field_declaration",
+                "class_specifier",
                 // "declaration",
                 // rust
                 "function_item",
@@ -385,7 +400,11 @@ impl Bones {
             {
                 self.bones_line().map(|line| self.lines.lines.push(line));
             } else {
-                info!("gramar_name ignore: {}", node.grammar_name());
+                info!(
+                    "gramar_name ignore:{}: {}",
+                    node.grammar_name(),
+                    node.utf8_text(self.code_text()).unwrap()
+                );
             }
             if pushed {
                 true
@@ -517,9 +536,13 @@ struct Bone {
 impl Bone {
     fn grammar_icon(&self) -> String {
         match self.grammar_name.as_str() {
-            "function_item" | "function_definition" => {
+            "function_item" | "function_definition" | "function_declarator" => {
                 format!("{} ", nerd_font_symbols::md::MD_FUNCTION_VARIANT).red()
             }
+            "namespace_definition" => {
+                format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_NAMESPACE).red()
+            }
+            "class_specifier" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CLASS).green(),
             "impl_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CLASS).green(),
             "struct_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_STRUCTURE).yellow(),
             "trait_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_INTERFACE).blue(),
