@@ -266,6 +266,7 @@ impl Bones {
             if node.kind().eq("const_item")
                 || node.kind().eq("static_item")
                 || node.kind().eq("function_declarator")
+                || node.kind().eq("type_declaration")
                 || node.kind().eq("field_declarator")
             {
             } else {
@@ -388,6 +389,9 @@ impl Bones {
                 // "field_declaration",
                 "class_specifier",
                 // "declaration",
+                // go
+                "type_declaration",
+                "method_declaration",
                 // rust
                 "function_item",
                 // "impl_item",
@@ -536,7 +540,7 @@ struct Bone {
 impl Bone {
     fn grammar_icon(&self) -> String {
         match self.grammar_name.as_str() {
-            "function_item" | "function_definition" | "function_declarator" => {
+                            "method_declaration" | "function_item" | "function_definition" | "function_declarator" => {
                 format!("{} ", nerd_font_symbols::md::MD_FUNCTION_VARIANT).red()
             }
             "namespace_definition" => {
@@ -544,7 +548,7 @@ impl Bone {
             }
             "class_specifier" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CLASS).green(),
             "impl_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CLASS).green(),
-            "struct_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_STRUCTURE).yellow(),
+           "type_declaration"|  "struct_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_STRUCTURE).yellow(),
             "trait_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_INTERFACE).blue(),
             "mod_item" => format!("{} ", nerd_font_symbols::md::MD_CODE_BRACES_BOX).yellow(),
             "static_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CONSTANT).cyan(),
