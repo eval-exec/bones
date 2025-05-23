@@ -200,16 +200,13 @@ impl Bones {
             .unwrap_or(0);
 
         for line in &self.lines.lines {
-            let line_row_len =
-                (line.location.row + 1).to_string().len() + line.location.column.to_string().len();
+            let mut line_row_len = (line.location.row + 1).to_string().len();
+            if self.cli.column {
+                line_row_len += line.location.column.to_string().len();
+            }
             let source_file_len = self.source_file.display().to_string().len();
-            let white_len = {
-                if source_file_len + line_row_len > 50 {
-                    0
-                } else {
-                    50 - (source_file_len + line_row_len)
-                }
-            };
+            let white_len =
+                (self.cli.align as usize).saturating_sub(source_file_len + line_row_len);
             self.lines
                 .buf
                 .write_all(
@@ -232,13 +229,7 @@ impl Bones {
                                     "".to_string()
                                 }
                             },
-                            {
-                                if self.cli.align > 0 {
-                                    " ".repeat(self.cli.align.into())
-                                } else {
-                                    "".to_string()
-                                }
-                            }
+                            " ".repeat(white_len.into())
                         )
                     )
                     .as_bytes(),
