@@ -43,11 +43,11 @@ pub(crate) fn init_log(file: PathBuf) -> Result<()> {
     // once you are done.
     let _handle = log4rs::init_config(config)?;
 
-    error!("Goes to stderr and file");
-    warn!("Goes to stderr and file");
-    info!("Goes to stderr and file");
-    debug!("Goes to file only");
-    trace!("Goes to file only");
+    // error!("Goes to stderr and file");
+    // warn!("Goes to stderr and file");
+    // info!("Goes to stderr and file");
+    // debug!("Goes to file only");
+    // trace!("Goes to file only");
 
     Ok(())
 }

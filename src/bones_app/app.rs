@@ -1,3 +1,4 @@
+use crate::bones_app::icon::GarmmarIcon;
 use colored::Colorize;
 use crossbeam_channel::select;
 use crossbeam_channel::{Receiver, Sender};
@@ -11,7 +12,9 @@ use std::{
 };
 use tree_sitter::{Language, Parser, Point};
 
-use super::Cli;
+use crate::bones_app::icon;
+
+use super::{get_language, Cli};
 
 #[derive(Clone)]
 pub struct BonesApp {
@@ -132,7 +135,12 @@ impl BonesApp {
     fn bones_search(&self, source_file: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         // check source_file is plain text
 
-        let bones_task = BonesTask { source_file };
+        let path_terminator = if self.cli.null { b'\x00' } else { b':' };
+        let bones_task = BonesTask {
+            source_file,
+            path_terminator,
+            cli: self.cli.clone(),
+        };
         self.sender.send(bones_task).expect("must send bones_task");
         Ok(())
     }
@@ -140,6 +148,8 @@ impl BonesApp {
 
 struct BonesTask {
     source_file: PathBuf,
+    path_terminator: u8,
+    cli: Cli,
 }
 
 impl BonesTask {
@@ -152,24 +162,29 @@ impl BonesTask {
                 }
             }
         };
-        debug!("processing source_file: {}", self.source_file.display());
+        // debug!("processing source_file: {}", self.source_file.display());
 
         let mut bones = Bones {
             source_file: self.source_file.clone(),
             code_text,
             bones: Vec::new(),
             lines: BonesLines::new(),
+            path_terminator: self.path_terminator,
+            cli: self.cli.clone(),
         };
+        // bones.cursor_traversal(cursor, parent_node);
         bones.run();
         debug!("processed source_file: {}", self.source_file.display());
     }
 }
 
-struct Bones {
-    source_file: PathBuf,
-    code_text: String,
-    bones: Vec<Bone>,
-    lines: BonesLines,
+pub(crate) struct Bones {
+    pub(crate) path_terminator: u8,
+    pub(crate) source_file: PathBuf,
+    pub(crate) code_text: String,
+    pub(crate) bones: Vec<Bone>,
+    pub(crate) lines: BonesLines,
+    cli: Cli,
 }
 
 impl Bones {
@@ -199,15 +214,31 @@ impl Bones {
                 .buf
                 .write_all(
                     format!(
-                        "{}:{}",
+                        "{}{}{}",
                         self.source_file.display().to_string().cyan(),
+                        self.path_terminator as char,
                         format!(
-                            "{}:{}:{}",
+                            "{}:{}{}",
                             (line.location.row + 1)
                                 .to_string()
                                 .custom_color((120, 120, 120)),
-                            line.location.column.to_string().custom_color((90, 90, 90)),
-                            " ".repeat(white_len)
+                            {
+                                if self.cli.column {
+                                    format!(
+                                        "{}:",
+                                        line.location.column.to_string().custom_color((90, 90, 90))
+                                    )
+                                } else {
+                                    "".to_string()
+                                }
+                            },
+                            {
+                                if self.cli.align > 0 {
+                                    " ".repeat(self.cli.align.into())
+                                } else {
+                                    "".to_string()
+                                }
+                            }
                         )
                     )
                     .as_bytes(),
@@ -256,7 +287,7 @@ impl Bones {
             info!("language: {} not known", self.source_file.display());
         }
     }
-    fn code_text(&self) -> &[u8] {
+    pub(crate) fn code_text(&self) -> &[u8] {
         self.code_text.as_bytes()
     }
 
@@ -285,7 +316,7 @@ impl Bones {
                 children.for_each(|c| {
                     debug!(
                         "child: {}: {}",
-                        c.grammar_name(),
+                        c.grammar_name().to_string().icon(),
                         c.utf8_text(self.code_text()).unwrap()
                     );
                 });
@@ -362,7 +393,6 @@ impl Bones {
             }
         }
     }
-    // (eldoc-minibuffer-message "hello world")
 
     fn analyze_node(&mut self, node: tree_sitter::Node, parent_node: tree_sitter::Node) -> bool {
         if node.is_named() {
@@ -394,6 +424,7 @@ impl Bones {
                 "method_declaration",
                 // rust
                 "function_item",
+                "enum_item",
                 // "impl_item",
                 "const_item",
                 "static_item",
@@ -449,44 +480,13 @@ tree-sitter-typescript = "0.23.2"
 tree-sitter-yuck = "0.0.2"
 tree-sitter-zig = "1.1.2"
 */
-fn get_language(file: &Path) -> Option<Language> {
-    let ext = file.extension()?.to_os_string().into_string().ok()?;
-    let ext = ext.as_str();
-    let language_fn = match ext {
-        "rs" => tree_sitter_rust::LANGUAGE,
-        "go" => tree_sitter_go::LANGUAGE,
-        "c" => tree_sitter_c::LANGUAGE,
-        "cpp" | "c++" | "cxx" | "h" | "hpp" | "cc" | "hh" => tree_sitter_cpp::LANGUAGE,
-        "csharp" | "cs" => tree_sitter_c_sharp::LANGUAGE,
-        "java" => tree_sitter_java::LANGUAGE,
-        "js" => tree_sitter_javascript::LANGUAGE,
-        "ts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-        "tsx" => tree_sitter_typescript::LANGUAGE_TSX,
-        "html" => tree_sitter_html::LANGUAGE,
-        "css" => tree_sitter_css::LANGUAGE,
-        "php" => tree_sitter_php::LANGUAGE_PHP,
-        "py" => tree_sitter_python::LANGUAGE,
-        "rb" => tree_sitter_ruby::LANGUAGE,
-        "lua" => tree_sitter_lua::LANGUAGE,
-        "scala" => tree_sitter_scala::LANGUAGE,
-        "swift" => tree_sitter_swift::LANGUAGE,
-        "zig" => tree_sitter_zig::LANGUAGE,
-        "ocaml" | "ml" | "mli" => tree_sitter_ocaml::LANGUAGE_OCAML,
-        "bash" | "sh" => tree_sitter_bash::LANGUAGE,
-        _ => {
-            return None;
-        }
-    };
-    let language = Language::new(language_fn);
-    Some(language)
-}
 
 impl Bones {
     fn bones_line(&self) -> Option<BoneLine> {
         let s = self
             .bones
             .iter()
-            .map(|s| format!("{}{}", s.grammar_icon(), s.name.to_owned()))
+            .map(|s| format!("{}{}", s.grammar_name.icon(), s.name.to_owned()))
             .collect::<Vec<String>>()
             .join(&format!(
                 "{} ",
@@ -507,7 +507,7 @@ impl Display for Bones {
         let s = self
             .bones
             .iter()
-            .map(|s| format!("{}{}", s.grammar_icon(), s.name.to_owned()))
+            .map(|s| format!("{}{}", s.grammar_name.icon(), s.name.to_owned()))
             .collect::<Vec<String>>()
             .join(&format!(
                 "{} ",
@@ -531,35 +531,11 @@ impl Display for Bones {
     }
 }
 
-struct Bone {
+#[derive(Clone)]
+pub(crate) struct Bone {
     name: String,
     grammar_name: String,
     position: Point,
-}
-
-impl Bone {
-    fn grammar_icon(&self) -> String {
-        match self.grammar_name.as_str() {
-                            "method_declaration" | "function_item" | "function_definition" | "function_declarator" => {
-                format!("{} ", nerd_font_symbols::md::MD_FUNCTION_VARIANT).red()
-            }
-            "namespace_definition" => {
-                format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_NAMESPACE).red()
-            }
-            "class_specifier" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CLASS).green(),
-            "impl_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CLASS).green(),
-           "type_declaration"|  "struct_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_STRUCTURE).yellow(),
-            "trait_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_INTERFACE).blue(),
-            "mod_item" => format!("{} ", nerd_font_symbols::md::MD_CODE_BRACES_BOX).yellow(),
-            "static_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CONSTANT).cyan(),
-            "const_item" => format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_CONSTANT).cyan(),
-            _ => {
-                info!("unknown grammar_name: {}", self.grammar_name);
-                format!("{} ", nerd_font_symbols::cod::COD_SYMBOL_MISC).normal()
-            }
-        }
-        .to_string()
-    }
 }
 
 fn is_hidden_dir(dir: &Path) -> bool {
