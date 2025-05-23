@@ -11,6 +11,7 @@ use clap::{command, Parser as ClapParser};
 use log::init_log;
 use tree_sitter::Language;
 
+use clap::ColorChoice;
 #[derive(ClapParser, Clone)]
 #[command(version, about, long_about = None)]
 struct Cli {
@@ -36,12 +37,22 @@ struct Cli {
 
     /// --align, show whitespace to align the result after filename
     #[clap(long, default_value = "0")]
-    align: u8
+    align: u8,
+
+    #[clap(long, default_value = "auto")]
+    color: ColorChoice,
 }
 
 pub fn run() {
     let cli = Cli::parse();
     // You can check the value provided by positional arguments, or option arguments
+
+    //     colored::control::set_override(true);
+    match cli.color {
+        ColorChoice::Always => colored::control::set_override(true),
+        ColorChoice::Never => colored::control::set_override(false),
+        ColorChoice::Auto => colored::control::set_override(true),
+    }
 
     if let Some(log_file) = cli.log_file.clone() {
         if let Err(err) = init_log(log_file) {
