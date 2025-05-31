@@ -2,6 +2,7 @@ mod app;
 mod dfs;
 mod icon;
 mod log;
+mod bones_task;
 
 use std::path::{Path, PathBuf};
 
@@ -56,7 +57,7 @@ pub fn run() {
 
     if let Some(log_file) = cli.log_file.clone() {
         if let Err(err) = init_log(log_file) {
-            eprintln!("Failed to initialize log: {}", err);
+            eprintln!("Failed to initialize log: {err}");
         }
     };
 

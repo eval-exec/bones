@@ -1,22 +1,11 @@
 use anyhow::Result;
 
-use std::{
-    path::PathBuf,
-    thread::sleep,
-    time::{Duration, Instant},
-};
+use std::path::PathBuf;
 
-use log::{debug, error, info, trace, warn, LevelFilter, SetLoggerError};
+use log::LevelFilter;
 use log4rs::{
-    append::{
-        console::{ConsoleAppender, Target},
-        rolling_file::policy::compound::{
-            roll::fixed_window::FixedWindowRoller, trigger::size::SizeTrigger, CompoundPolicy,
-        },
-    },
+    append::console::{ConsoleAppender, Target},
     config::{Appender, Config, Root},
-    encode::pattern::PatternEncoder,
-    filter::threshold::ThresholdFilter,
 };
 
 pub(crate) fn init_log(file: PathBuf) -> Result<()> {
