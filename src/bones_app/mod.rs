@@ -1,8 +1,8 @@
 mod app;
+mod bones_task;
 mod dfs;
 mod icon;
 mod log;
-mod bones_task;
 
 use std::path::{Path, PathBuf};
 

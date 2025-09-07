@@ -1,13 +1,9 @@
 use crossbeam_channel::select;
 use crossbeam_channel::{Receiver, Sender};
 use log::error;
-use std::{
-    path::PathBuf,
-    thread::JoinHandle,
-};
+use std::{path::PathBuf, thread::JoinHandle};
 
 use crate::bones_app::bones_task::*;
-
 
 use super::Cli;
 

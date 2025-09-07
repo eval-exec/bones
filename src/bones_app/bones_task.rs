@@ -9,7 +9,6 @@ use std::{
 };
 use tree_sitter::{Parser, Point, TreeCursor};
 
-
 use super::{get_language, Cli};
 pub struct BonesTask {
     pub source_file: PathBuf,
@@ -277,7 +276,9 @@ impl Bones {
             ]
             .contains(&node.grammar_name())
             {
-                if let Some(line) = self.bones_line() { self.lines.lines.push(line) }
+                if let Some(line) = self.bones_line() {
+                    self.lines.lines.push(line)
+                }
             } else {
                 info!(
                     "gramar_name ignore:{}: {}",
