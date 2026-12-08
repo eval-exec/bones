@@ -1,79 +1,81 @@
 mod app;
 mod bones_task;
-mod dfs;
 mod icon;
 mod log;
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use ::log::info;
-use app::BonesApp;
-use clap::{command, Parser as ClapParser};
+use anyhow::Result;
+use clap::{ColorChoice, Parser as ClapParser};
 use log::init_log;
 use tree_sitter::Language;
 
-use clap::ColorChoice;
-#[derive(ClapParser, Clone)]
+#[derive(ClapParser, Clone, Debug)]
 #[command(version, about, long_about = None)]
-struct Cli {
-    /// Optional name to operate on
-    #[clap(default_values = ["."]) ]
-    scoop: Vec<PathBuf>,
+pub struct Cli {
+    /// Files or directories to inspect.
+    #[clap(default_values = ["."])]
+    pub scoop: Vec<PathBuf>,
 
-    /// print logs to file
+    /// Print logs to FILE.
     #[clap(short, long)]
-    log_file: Option<PathBuf>,
+    pub log_file: Option<PathBuf>,
 
-    /// --heading Print matches grouped by each file.
+    /// Separate the path from the location with NUL instead of ':'.
     #[clap(long)]
-    heading: bool,
+    pub null: bool,
 
-    /// --null, -0
+    /// Include the column number in output.
     #[clap(long)]
-    null: bool,
+    pub column: bool,
 
-    /// --column, show column number
-    #[clap(long)]
-    column: bool,
-
-    /// --align, show whitespace to align the result after filename
+    /// Pad the location column before the definition.
     #[clap(long, default_value = "0")]
-    align: u8,
+    pub align: u8,
 
     #[clap(long, default_value = "auto")]
-    color: ColorChoice,
+    pub color: ColorChoice,
+
+    /// Read `path:line[:column]` records from stdin and print the
+    /// enclosing definition for each one.
+    #[clap(long)]
+    pub query: bool,
 }
 
-pub fn run() {
+pub fn run() -> Result<()> {
     let cli = Cli::parse();
-    // You can check the value provided by positional arguments, or option arguments
 
-    //     colored::control::set_override(true);
     match cli.color {
         ColorChoice::Always => colored::control::set_override(true),
         ColorChoice::Never => colored::control::set_override(false),
-        ColorChoice::Auto => colored::control::set_override(true),
+        ColorChoice::Auto => {
+            colored::control::set_override(std::io::stdout().is_terminal())
+        }
     }
 
     if let Some(log_file) = cli.log_file.clone() {
         if let Err(err) = init_log(log_file) {
-            eprintln!("Failed to initialize log: {err}");
+            eprintln!("bones: failed to initialize logging: {err:#}");
         }
-    };
+    }
 
-    info!("-------------------------------------log inited---------------------------------------------");
-    let bones_app = BonesApp::new(cli);
-    bones_app.run();
+    if cli.query {
+        app::run_query(&cli)
+    } else {
+        app::run_index(&cli)
+    }
 }
 
 pub(crate) fn get_language(file: &Path) -> Option<Language> {
     let ext = file.extension()?.to_os_string().into_string().ok()?;
-    let ext = ext.as_str();
-    let language_fn = match ext {
+    let language_fn = match ext.as_str() {
         "rs" => tree_sitter_rust::LANGUAGE,
         "go" => tree_sitter_go::LANGUAGE,
         "c" => tree_sitter_c::LANGUAGE,
-        "cpp" | "c++" | "cxx" | "h" | "hpp" | "cc" | "hh" => tree_sitter_cpp::LANGUAGE,
+        "cpp" | "c++" | "cxx" | "h" | "hpp" | "cc" | "hh" => {
+            tree_sitter_cpp::LANGUAGE
+        }
         "csharp" | "cs" => tree_sitter_c_sharp::LANGUAGE,
         "java" => tree_sitter_java::LANGUAGE,
         "js" => tree_sitter_javascript::LANGUAGE,
@@ -90,10 +92,11 @@ pub(crate) fn get_language(file: &Path) -> Option<Language> {
         "zig" => tree_sitter_zig::LANGUAGE,
         "ocaml" | "ml" | "mli" => tree_sitter_ocaml::LANGUAGE_OCAML,
         "bash" | "sh" => tree_sitter_bash::LANGUAGE,
-        _ => {
-            return None;
-        }
+        _ => return None,
     };
-    let language = Language::new(language_fn);
-    Some(language)
+    Some(Language::new(language_fn))
+}
+
+pub(crate) fn is_supported_file(file: &Path) -> bool {
+    get_language(file).is_some()
 }

@@ -1,6 +1,8 @@
-#![feature(mpmc_channel)]
 mod bones_app;
 
 fn main() {
-    bones_app::run();
+    if let Err(err) = bones_app::run() {
+        eprintln!("bones: {err:#}");
+        std::process::exit(1);
+    }
 }

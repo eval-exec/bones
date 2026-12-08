@@ -9,10 +9,8 @@ use log4rs::{
 };
 
 pub(crate) fn init_log(file: PathBuf) -> Result<()> {
-    let level = log::LevelFilter::Info;
-
     // Build a stderr logger.
-    let stderr = ConsoleAppender::builder().target(Target::Stderr).build();
+    let _stderr = ConsoleAppender::builder().target(Target::Stderr).build();
 
     let logfile = log4rs::append::file::FileAppender::builder().build(file)?;
 
